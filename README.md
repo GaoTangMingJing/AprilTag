@@ -1,22 +1,26 @@
 # AprilTag 实时定位
 
-使用 Jetson 上的 D435i RGB 相机，通过 librealsense 直接取图，使用 OpenCV 检测 tag36h11 并估计相机相对标签的位姿。程序不启动 ROS。
+Jetson 上使用 librealsense 直接读取 D435i RGB 图像，OpenCV 检测 tag36h11 并计算相机相对标签的位姿。定位程序不启动 ROS。
 
-## 运行
+## 运行定位
 
-将 10 cm 黑框边长的 tag36h11 ID 0 固定在相机前，连接 D435i，在 Jetson 桌面终端运行：
+连接 D435i，在 Jetson 桌面终端运行：
 
 ```bash
 cd ~/AprilTag
-./test/run_bench.sh
+./scripts/run_localization.sh
 ```
 
-窗口会框出标签并显示相机相对 Tag 的位置和姿态。按 `q` 或 `Esc` 退出。首次运行会编译相机读取程序，需要已安装 librealsense2、OpenCV 和 AprilTag 所需 Python 包。
+窗口会框出识别到的标签并显示相机相对 Tag 的位置和姿态。按 `q` 或 `Esc` 退出。首次运行会编译 `scripts/d435i_rgb.cpp`。默认采集 640×480、30 FPS。无图形界面时可运行 `./scripts/run_localization.sh --headless --frames 150`。
 
-无图形界面时可运行：
+标签 ID、黑框实测边长及标签坐标在 `config/bench_tags.yaml`。打印资料见 `docs/tag36h11 IDs 0-9.pdf`。
 
-```bash
-./test/run_bench.sh --headless --frames 150
-```
+## 项目结构
 
-标签 ID、黑框实测边长及标签坐标在 `config/bench_tags.yaml`。改动尺寸时应测黑框外沿并以米填写。
+- `scripts/`：相机采集、实时定位入口和位姿算法。
+- `scripts/vehicle/`：车辆控制程序。
+- `config/`：标签地图配置。
+- `docs/`：标签打印资料。
+
+运行车辆控制工具需要车载 ROS 1 环境；它们与本定位程序相互独立。
+

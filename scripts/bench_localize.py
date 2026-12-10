@@ -11,8 +11,8 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 PROJECT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PROJECT / 'src/apriltag_parking'))
-from apriltag_parking.localization import Localizer, load_tag_map
+sys.path.insert(0, str(PROJECT / 'scripts'))
+from localization import Localizer, load_tag_map
 
 
 def caption(pose):
