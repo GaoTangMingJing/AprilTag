@@ -2,8 +2,6 @@
 set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"/..
-sdk_pkgconfig="/opt/ros/humble/lib/$(gcc -dumpmachine)/pkgconfig"
-export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:+$PKG_CONFIG_PATH:}$sdk_pkgconfig"
 capture=build/d435i_rgb
 
 if [[ ! -x "$capture" || test/d435i_rgb.cpp -nt "$capture" ]]; then

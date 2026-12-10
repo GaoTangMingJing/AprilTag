@@ -1,26 +1,22 @@
-# AprilTag 自主泊车
+# AprilTag 实时定位
 
-先用笔记本上的 D435i 验证 RGB 定位。上车阶段复用定位算法，接入 Jetson 已有的 ROS 1 Noetic。
+使用 Jetson 上的 D435i RGB 相机，通过 librealsense 直接取图，使用 OpenCV 检测 tag36h11 并估计相机相对标签的位姿。程序不启动 ROS。
 
-## 笔记本运行
+## 运行
 
-用 USB 3 连接 D435i，把 **tag36h11 ID 0** 竖直放在镜头前。配置已按黑框外沿 **10 cm** 设置。标签编号或黑框实测边长不同时，修改 [bench_tags.yaml](config/bench_tags.yaml)。
-
-在笔记本桌面终端运行。程序使用已安装的 librealsense2 和 OpenCV，首次运行会在项目的 `build/` 中编译相机读取程序。
+将 10 cm 黑框边长的 tag36h11 ID 0 固定在相机前，连接 D435i，在 Jetson 桌面终端运行：
 
 ```bash
-cd ~/Robotic/AprilTag
-./run_bench.sh
+cd ~/AprilTag
+./test/run_bench.sh
 ```
 
-画面显示检测框和相机位姿，`Q` 或 `Esc` 退出。无图形界面时，可采 150 帧并在终端查看统计量。
+窗口会框出标签并显示相机相对 Tag 的位置和姿态。按 `q` 或 `Esc` 退出。首次运行会编译相机读取程序，需要已安装 librealsense2、OpenCV 和 AprilTag 所需 Python 包。
+
+无图形界面时可运行：
 
 ```bash
-./run_bench.sh --headless --frames 150
+./test/run_bench.sh --headless --frames 150
 ```
 
-## 怎么验证
-
-- 让镜头与标签中心等高并尽量正对，分别量出到标签平面约 0.5 m 和 1.0 m 的垂直距离。比较输出的 `X` 和卷尺读数，留意静止时的波动。
-- 桌面坐标原点在标签中心。+X 从标签朝向相机，+Z 向上，面对标签时 +Y 向右。标签图案要正贴，上下倒置会改变姿态读数。
-- 横移或转动相机，观察位置和角度的变化。遮住标签时画面应显示 `NO VALID TAG POSE`，移开后应恢复。
+标签 ID、黑框实测边长及标签坐标在 `config/bench_tags.yaml`。改动尺寸时应测黑框外沿并以米填写。
