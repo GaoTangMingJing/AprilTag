@@ -29,7 +29,7 @@ int main()
         }
 
         config.enable_device(serial);
-        config.enable_stream(RS2_STREAM_COLOR, 640, 480, RS2_FORMAT_BGR8, 30);
+        config.enable_stream(RS2_STREAM_COLOR, 1280, 720, RS2_FORMAT_BGR8, 30);
         rs2::pipeline pipeline(context);
         auto profile = pipeline.start(config);
         auto intrinsics = profile.get_stream(RS2_STREAM_COLOR)

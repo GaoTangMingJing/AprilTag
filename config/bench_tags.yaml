@@ -1,7 +1,44 @@
-# Desk test. The coordinate origin is the center of upright tag 0.
-# Set size to the measured outer edge of the black square, in meters.
+# Single-tag tests: show only one configured tag at a time.
+# Each ID defines its own origin, not a shared multi-tag map.
+# Black-square outer edge length is in metres.
 tags:
   - id: 0
+    size: 0.096
+    xyz: [0.0, 0.0, 0.0]
+    yaw: 0.0
+  - id: 1
+    size: 0.100
+    xyz: [0.0, 0.0, 0.0]
+    yaw: 0.0
+  - id: 2
+    size: 0.100
+    xyz: [0.0, 0.0, 0.0]
+    yaw: 0.0
+  - id: 3
+    size: 0.100
+    xyz: [0.0, 0.0, 0.0]
+    yaw: 0.0
+  - id: 4
+    size: 0.100
+    xyz: [0.0, 0.0, 0.0]
+    yaw: 0.0
+  - id: 5
+    size: 0.100
+    xyz: [0.0, 0.0, 0.0]
+    yaw: 0.0
+  - id: 6
+    size: 0.100
+    xyz: [0.0, 0.0, 0.0]
+    yaw: 0.0
+  - id: 7
+    size: 0.100
+    xyz: [0.0, 0.0, 0.0]
+    yaw: 0.0
+  - id: 8
+    size: 0.100
+    xyz: [0.0, 0.0, 0.0]
+    yaw: 0.0
+  - id: 9
     size: 0.100
     xyz: [0.0, 0.0, 0.0]
     yaw: 0.0

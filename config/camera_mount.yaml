@@ -1,0 +1,10 @@
+# Adopted by user from measured position and selected attitude.
+# Translation: RGB optical centre in vehicle frame, metres.
+# Vehicle and camera body axes: X forward, Y left, Z up.
+# Optical axes: X right, Y down, Z forward.
+# R_vehicle_camera_body = Rz(yaw) @ Ry(pitch) @ Rx(roll).
+# R_vehicle_camera_optical = R_vehicle_camera_body @ [[0,0,1],[-1,0,0],[0,-1,0]].
+# Pitch negative means camera forward axis tilts upward under this convention.
+xyz_m: [0.08, 0.08, 0.39]
+yaw_pitch_roll_deg: [0.0, -7.7, 1.3]
+source: user_selected

@@ -1,0 +1,9 @@
+# ArUco 6x6-50 ID 4. Measured black-square outer edge: 20 cm.
+# Origin at marker centre; +X out of front face, +Z physically up.
+# Accounts for the current ID 4 print rotated by 90 degrees.
+tags:
+  - id: 4
+    size: 0.200
+    xyz: [0.0, 0.0, 0.0]
+    yaw: 0.0
+    in_plane: -1.5707963267948966

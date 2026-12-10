@@ -1,0 +1,12 @@
+# Vehicle frame: +X forward, +Y left, +Z up. Metres and radians.
+# Marker plane vertical and perpendicular to vehicle X; face points toward vehicle.
+# in_plane rotates the canonical marker axes about its outward normal.
+# -pi/2 here accounts for the observed approx -90 deg raw camera roll,
+# corresponding to approx +90 deg roll compensation via a full rigid transform.
+# Orientation inferred from user statement that the camera is upright; verify physically.
+tags:
+  - id: 4
+    size: 0.200
+    xyz: [1.675, 0.0, 0.15]
+    yaw: 3.141592653589793
+    in_plane: -1.5707963267948966

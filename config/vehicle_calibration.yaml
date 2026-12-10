@@ -1,0 +1,7 @@
+# Stationary vehicle, +X forward, +Y left, +Z up. Metres and radians.
+# Surveyed upright tag: face points toward vehicle; printed top points up.
+tags:
+  - id: 0
+    size: 0.096
+    xyz: [1.76, -0.14, 0.15]
+    yaw: 3.141592653589793

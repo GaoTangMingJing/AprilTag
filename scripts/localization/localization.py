@@ -1,4 +1,4 @@
-"""Estimate an optical camera pose from surveyed, upright tag36h11 markers."""
+"""Estimate an optical camera pose from surveyed square markers."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,11 +46,14 @@ def load_tag_map(path):
         xyz = np.array(entry['xyz'], dtype=np.float64)
         size = float(entry['size'])
         yaw = float(entry['yaw'])
-        if xyz.shape != (3,) or not np.isfinite(xyz).all() or not np.isfinite([size, yaw]).all() or size <= 0:
+        in_plane = float(entry.get('in_plane', 0.0))
+        if xyz.shape != (3,) or not np.isfinite(xyz).all() or not np.isfinite([size, yaw, in_plane]).all() or size <= 0:
             raise ValueError(f'Invalid size or map pose for tag {number}')
         # At yaw zero the tag faces map +X. Its printed right/up axes are +Y/+Z.
         upright = np.eye(3)[:, [1, 2, 0]]
-        rotation = Rotation.from_euler('z', yaw).as_matrix() @ upright
+        # Rotate marker's canonical printed axes about its outward normal. Radians.
+        rotation = (Rotation.from_euler('z', yaw).as_matrix() @ upright
+                    @ Rotation.from_euler('z', in_plane).as_matrix())
         half = size / 2
         square = np.array([[-half, half, 0], [half, half, 0],
                            [half, -half, 0], [-half, -half, 0]])
@@ -61,13 +64,14 @@ def load_tag_map(path):
 
 
 class Localizer:
-    def __init__(self, tags, min_edge_px=16.0, max_corner_error_px=3.0):
+    def __init__(self, tags, min_edge_px=16.0, max_corner_error_px=3.0, dictionary_id=None):
         self.tags = tags
         self.min_edge_px = float(min_edge_px)
         self.max_corner_error_px = float(max_corner_error_px)
         if not all(np.isfinite(v) and v > 0 for v in (self.min_edge_px, self.max_corner_error_px)):
             raise ValueError('Image quality limits must be finite and positive')
-        dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_APRILTAG_36h11)
+        dictionary = cv2.aruco.getPredefinedDictionary(
+            cv2.aruco.DICT_APRILTAG_36h11 if dictionary_id is None else dictionary_id)
         if hasattr(cv2.aruco, 'ArucoDetector'):
             parameters = cv2.aruco.DetectorParameters()
             parameters.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
@@ -149,3 +153,15 @@ class Localizer:
             tag.map_from_tag.rotation[:, 2] @ (camera_center - tag.map_from_tag.position) > 0
             for tag, _ in observations
         )
+
+
+def load_camera_mount(path):
+    """Return vehicle_from_optical_camera using the saved FLU installation pose."""
+    document = yaml.safe_load(Path(path).read_text())
+    position = np.asarray(document['xyz_m'], dtype=float)
+    ypr = np.asarray(document['yaw_pitch_roll_deg'], dtype=float)
+    if position.shape != (3,) or ypr.shape != (3,) or not np.isfinite(position).all() or not np.isfinite(ypr).all():
+        raise ValueError('Camera mount must contain finite xyz_m and yaw_pitch_roll_deg vectors')
+    body_from_optical = np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0]], dtype=float)
+    rotation = Rotation.from_euler('ZYX', ypr, degrees=True).as_matrix() @ body_from_optical
+    return Pose(rotation, position)
