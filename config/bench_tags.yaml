@@ -1,0 +1,7 @@
+# Desk test. The coordinate origin is the center of upright tag 0.
+# Set size to the measured outer edge of the black square, in meters.
+tags:
+  - id: 0
+    size: 0.100
+    xyz: [0.0, 0.0, 0.0]
+    yaw: 0.0
