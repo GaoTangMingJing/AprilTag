@@ -1,0 +1,6 @@
+# Fixed tag defines the local reference frame origin; tag face points toward the camera.
+tags:
+  - id: 0
+    size: 0.100
+    xyz: [0.0, 0.0, 0.0]
+    yaw: 0.0

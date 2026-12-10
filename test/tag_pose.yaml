@@ -1,0 +1,6 @@
+# Tag pose relative to the stationary vehicle. Yaw pi points the tag toward the vehicle.
+tags:
+  - id: 0
+    size: 0.100
+    xyz: [1.76, -0.14, 0.15]
+    yaw: 3.141592653589793

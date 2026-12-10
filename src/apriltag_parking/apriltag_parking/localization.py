@@ -78,11 +78,11 @@ class Localizer:
             self.detect = lambda image: cv2.aruco.detectMarkers(
                 image, dictionary, parameters=parameters)
 
-    def estimate(self, image, intrinsics, distortion):
+    def estimate(self, image, intrinsics, distortion, initial_pose=None):
         corners, ids, _ = self.detect(image)
-        return self.estimate_detections(corners, ids, intrinsics, distortion)
+        return self.estimate_detections(corners, ids, intrinsics, distortion, initial_pose)
 
-    def estimate_detections(self, corners, ids, intrinsics, distortion):
+    def estimate_detections(self, corners, ids, intrinsics, distortion, initial_pose=None):
         if ids is None:
             return None
         observed = {}
@@ -105,9 +105,12 @@ class Localizer:
                                      for tag, _ in observations])
         image_points = np.concatenate([pixels for _, pixels in observations])
         candidates = []
+        if initial_pose is not None:
+            candidates.append(initial_pose.inverse())
         for tag, pixels in observations:
             _, rotations, positions, _ = cv2.solvePnPGeneric(
-                tag.corners, pixels, intrinsics, distortion, flags=cv2.SOLVEPNP_IPPE_SQUARE)
+                tag.corners, pixels, intrinsics, distortion, flags=cv2.SOLVEPNP_IPPE_SQUARE,
+                reprojectionError=np.empty((2, 1), dtype=np.float64))
             for rotation, position in zip(rotations, positions):
                 if not (np.isfinite(rotation).all() and np.isfinite(position).all()):
                     continue
@@ -123,19 +126,21 @@ class Localizer:
                                              pose.position, intrinsics, distortion)
             return np.linalg.norm(projected.reshape(-1, 2) - image_points, axis=1)
 
-        # Every visible surveyed tag contributes to choosing and refining the pose.
-        seed = min(candidates, key=lambda candidate: np.linalg.norm(errors(candidate)))
-        success, rotation, position = cv2.solvePnP(
-            map_points, image_points, intrinsics, distortion,
-            cv2.Rodrigues(seed.rotation)[0], seed.position.reshape(3, 1).copy(),
-            useExtrinsicGuess=True, flags=cv2.SOLVEPNP_ITERATIVE)
-        if not success:
+        refined = []
+        for seed in candidates:
+            success, rotation, position = cv2.solvePnP(
+                map_points, image_points, intrinsics, distortion,
+                cv2.Rodrigues(seed.rotation)[0], seed.position.reshape(3, 1).copy(),
+                useExtrinsicGuess=True, flags=cv2.SOLVEPNP_ITERATIVE)
+            if success:
+                pose = Pose(cv2.Rodrigues(rotation)[0], position.ravel())
+                if self.visible(pose, observations, map_points):
+                    corner_errors = errors(pose)
+                    if np.all(corner_errors <= self.max_corner_error_px):
+                        refined.append((np.linalg.norm(corner_errors), pose))
+        if not refined:
             return None
-        pose = Pose(cv2.Rodrigues(rotation)[0], position.ravel())
-        if (not self.visible(pose, observations, map_points)
-                or not np.all(errors(pose) <= self.max_corner_error_px)):
-            return None
-        return pose.inverse()
+        return min(refined, key=lambda result: result[0])[1].inverse()
 
     @staticmethod
     def visible(camera_from_map, observations, map_points):
