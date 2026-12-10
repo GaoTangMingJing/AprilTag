@@ -1,26 +1,41 @@
-# AprilTag 实时定位
+# AprilTag 项目
 
-Jetson 上使用 librealsense 直接读取 D435i RGB 图像，OpenCV 检测 tag36h11 并计算相机相对标签的位姿。定位程序不启动 ROS。
+## 实时定位（不使用 ROS）
 
-## 运行定位
-
-连接 D435i，在 Jetson 桌面终端运行：
+Jetson 桌面终端连接 D435i 后运行：
 
 ```bash
 cd ~/AprilTag
-./scripts/run_localization.sh
+./scripts/localization/run_localization.sh
 ```
 
-窗口会框出识别到的标签并显示相机相对 Tag 的位置和姿态。按 `q` 或 `Esc` 退出。首次运行会编译 `scripts/d435i_rgb.cpp`。默认采集 640×480、30 FPS。无图形界面时可运行 `./scripts/run_localization.sh --headless --frames 150`。
+OpenCV 窗口会框出 Tag 并显示相机相对 Tag 的位姿。按 `q` 或 `Esc` 退出。默认 RGB 为 640×480、30 FPS。无桌面时可运行 `./scripts/localization/run_localization.sh --headless --frames 150`。
 
-标签 ID、黑框实测边长及标签坐标在 `config/bench_tags.yaml`。打印资料见 `docs/tag36h11 IDs 0-9.pdf`。
+标签 ID、黑框边长和参考坐标在 `config/bench_tags.yaml`，尺寸单位为米。
 
-## 项目结构
+## 车辆控制工具（ROS 1）
 
-- `scripts/`：相机采集、实时定位入口和位姿算法。
-- `scripts/vehicle/`：车辆控制程序。
-- `config/`：标签地图配置。
-- `docs/`：标签打印资料。
+键盘控制 Scout Mini：
 
-运行车辆控制工具需要车载 ROS 1 环境；它们与本定位程序相互独立。
+```bash
+cd ~/AprilTag
+./scripts/vehicle/start_keyboard.sh
+```
 
+以 0.1 m/s 前进 1 秒：
+
+```bash
+cd ~/AprilTag
+./scripts/vehicle/start_scout.sh
+```
+
+前进测试会驱动车辆。运行前确认前方安全并准备遥控接管。
+
+## 文件说明
+
+- `scripts/localization/run_localization.sh`：编译采集器并启动定位。
+- `scripts/localization/d435i_rgb.cpp`：librealsense 相机采集器，由启动脚本调用。
+- `scripts/localization/bench_localize.py`：OpenCV Tag 检测、画框和位姿显示，由启动脚本调用。
+- `scripts/localization/localization.py`：位姿算法库，由定位程序调用。
+- `scripts/vehicle/forward_01.py`：前进测试节点，由 `start_scout.sh` 调用。
+- `docs/tag36h11 IDs 0-9.pdf`：Tag 打印资料。
