@@ -46,12 +46,8 @@ def load_config(path):
             continue
         if isinstance(value, bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or value<=0:
             raise ValueError("Invalid positive parameter: "+key)
-    if type(config["initial_stable_frames"]) is not int:
-        raise ValueError("initial_stable_frames must be integer")
     if config["alignment_tolerance_deg"]>=config["realign_threshold_deg"]:
         raise ValueError("Invalid alignment thresholds")
-    if config["visual_correction_gain"]>1:
-        raise ValueError("Invalid correction gain")
     if not (config["wall_x_min"] < config["wall_x_max"]
             and config["wall_y_min"] < config["wall_y_max"]):
         raise ValueError("Invalid wall rectangle")
@@ -67,41 +63,37 @@ class PoseTracker:
         self.source="WAITING_TAG"
         self.reason=""
     def update(self, now, snapshot, visual):
-        odom,distance,rotation=snapshot
-        if visual is not None and not all(math.isfinite(v) for v in (visual.x,visual.y,visual.yaw)):
-            visual=None
-        predicted=None if self.anchor is None else compose(self.anchor,compose(inverse(self.odom_anchor),odom))
-        if predicted is None:
-            if visual is None:
-                self.pending_count=0
-            else:
-                consistent=(self.pending is not None and math.hypot(visual.x-self.pending.x,visual.y-self.pending.y)<self.c["initial_consistency_m"]
-                            and abs(wrap(visual.yaw-self.pending.yaw))<math.radians(self.c["initial_consistency_deg"]))
-                self.pending_count=self.pending_count+1 if consistent else 1
-                self.pending=visual
-                if self.pending_count>=self.c["initial_stable_frames"]:
-                    predicted=visual
-            if predicted is None:
-                self.source="WAITING_TAG"
-                return None
+        odom, distance, rotation = snapshot
+        if visual is not None and not all(math.isfinite(v) for v in (visual.x, visual.y, visual.yaw)):
+            visual = None
+
         if visual is not None:
-            error=math.hypot(visual.x-predicted.x,visual.y-predicted.y)
-            angle=abs(wrap(visual.yaw-predicted.yaw))
-            if error<=self.c["max_visual_correction_m"] and angle<=math.radians(self.c["max_visual_correction_deg"]):
-                gain=self.c["visual_correction_gain"]
-                predicted=State(predicted.x+gain*(visual.x-predicted.x),predicted.y+gain*(visual.y-predicted.y),wrap(predicted.yaw+gain*wrap(visual.yaw-predicted.yaw)))
-                self.anchor,self.odom_anchor=predicted,odom
-                self.last_visual=now
-                self.distance_anchor,self.rotation_anchor=distance,rotation
-                self.source,self.reason="TAG",""
-                return predicted
-        self.source="DEAD_RECKONING" if visual is None else "TAG_REJECTED"
-        if (now-self.last_visual>self.c["max_dead_reckoning_s"]
-                or distance-self.distance_anchor>self.c["max_dead_reckoning_distance_m"]
-                or rotation-self.rotation_anchor>math.radians(self.c["max_dead_reckoning_rotation_deg"])):
-            self.source,self.reason="INVALID","Dead-reckoning limit exceeded; check tags and restart"
+            # Every valid Tag pose is an absolute map observation. Re-anchor the
+            # command odometry immediately, including after Tag loss.
+            self.anchor = State(visual.x, visual.y, wrap(visual.yaw))
+            self.odom_anchor = odom
+            self.last_visual = now
+            self.distance_anchor = distance
+            self.rotation_anchor = rotation
+            self.pending = None
+            self.pending_count = 0
+            self.source = "TAG"
+            self.reason = ""
+            return self.anchor
+
+        if self.anchor is None:
+            self.source = "WAITING_TAG"
             return None
-        self.reason="No tag" if visual is None else "Visual jump rejected"
+
+        predicted = compose(self.anchor, compose(inverse(self.odom_anchor), odom))
+        self.source = "DEAD_RECKONING"
+        if (now - self.last_visual > self.c["max_dead_reckoning_s"]
+                or distance - self.distance_anchor > self.c["max_dead_reckoning_distance_m"]
+                or rotation - self.rotation_anchor > math.radians(self.c["max_dead_reckoning_rotation_deg"])):
+            self.source = "INVALID"
+            self.reason = "Dead-reckoning limit exceeded; check tags and restart"
+            return None
+        self.reason = "No tag"
         return predicted
 
 class ReverseController:
