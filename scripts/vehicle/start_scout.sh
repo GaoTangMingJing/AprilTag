@@ -1,6 +1,19 @@
 #!/usr/bin/env bash
 set -eo pipefail
 
+motion_name=forward_01.py
+motion_timeout=12s
+motion_args=(--run)
+if [[ "${1:-}" == "--turn-90" ]]; then
+    motion_name=turn_90.py
+    motion_timeout=20s
+    shift
+    motion_args+=("$@")
+elif (( $# > 0 )); then
+    echo "Usage: $0 [--turn-90 [--right]]" >&2
+    exit 2
+fi
+
 source /opt/ros/noetic/setup.bash
 source "$HOME/catkin_ws/devel/setup.bash"
 
@@ -59,7 +72,7 @@ while true; do
     sleep 0.2
 done
 
-timeout --kill-after=2s 12s "$script_dir/forward_01.py" --run &
+timeout --kill-after=2s "$motion_timeout" "$script_dir/$motion_name" "${motion_args[@]}" &
 motion_pid=$!
 result=0
 wait "$motion_pid" || result=$?

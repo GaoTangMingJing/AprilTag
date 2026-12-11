@@ -13,6 +13,7 @@ from scipy.spatial.transform import Rotation
 PROJECT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from localization import Localizer, load_tag_map, load_camera_mount
+from map_view import MapView
 
 
 def caption(pose, calibrate=False):
@@ -53,7 +54,10 @@ def run_capture(stream, args, tags):
     localizer = Localizer(tags, dictionary_id=dictionary)
     camera_from_vehicle = None if args.calibrate else load_camera_mount(PROJECT / 'config/camera_mount.yaml').inverse()
     if not args.calibrate:
-        print('Output: camera pose, followed by vehicle pose in current tag reference frame; using config/camera_mount.yaml.', flush=True)
+        print('Output: camera pose, followed by vehicle pose in configured reference frame; using config/camera_mount.yaml.', flush=True)
+    map_view = MapView(tags) if args.map_mode and not args.headless else None
+    if args.map_mode:
+        print('Shared map: X forward, Y left; origin = surveyed initial vehicle position. Map shows XY/Yaw only.', flush=True)
     frame_bytes = width * height * 3
     start = time.monotonic()
     next_report = start
@@ -72,8 +76,8 @@ def run_capture(stream, args, tags):
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         corners, ids, _ = localizer.detect(gray)
         known_ids = set() if ids is None else set(ids.ravel().tolist()) & set(tags)
-        # The bench IDs are independent origins, so never fuse different IDs into one pose.
-        multiple_test_tags = not args.calibrate and len(known_ids) > 1
+        # Only legacy bench IDs have independent origins; the surveyed map shares a frame.
+        multiple_test_tags = not args.calibrate and not args.map_mode and len(known_ids) > 1
         pose = None if multiple_test_tags else localizer.estimate_detections(corners, ids, intrinsics, distortion)
         camera_pose = pose
         if pose is not None and not args.calibrate:
@@ -113,6 +117,8 @@ def run_capture(stream, args, tags):
             if multiple_test_tags:
                 cv2.putText(preview, 'Show only one test tag at a time', (12, 145), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
             cv2.imshow('D435i AprilTag', preview)
+            if map_view is not None:
+                cv2.imshow('Parking map', map_view.draw(pose, known_ids))
             if cv2.waitKey(1) & 0xFF in (27, ord('q')):
                 break
         if args.calibrate:
@@ -131,7 +137,7 @@ def run_capture(stream, args, tags):
         if args.calibrate:
             print('Estimated camera pose in vehicle frame (X forward, Y left, Z up).', flush=True)
         else:
-            print('Vehicle pose in current tag reference frame.', flush=True)
+            print('Vehicle pose in shared map frame.' if args.map_mode else 'Vehicle pose in current tag reference frame.', flush=True)
         print('XYZ mean (m):', np.round(values.mean(axis=0), 4), flush=True)
         print('XYZ standard deviation (m):', np.round(values.std(axis=0), 4), flush=True)
         mean_rotation = Rotation.from_matrix(np.asarray(rotations)).mean()
@@ -147,13 +153,19 @@ def main():
     parser.add_argument('--frames', type=int, help='Stop after this number of RGB frames.')
     parser.add_argument('--calibrate', action='store_true', help='Use surveyed vehicle-frame tag pose; wait 3 s and collect 30 valid poses.')
     parser.add_argument('--family', choices=['apriltag', 'aruco'], default='apriltag', help='AprilTag 36h11 or ArUco 6x6-50.')
+    parser.add_argument('--single-tag', action='store_true', help='Legacy independent AprilTag ID 0-9 test, without shared map.')
     args = parser.parse_args()
+    if args.single_tag and (args.calibrate or args.family != 'apriltag'):
+        parser.error('--single-tag is for AprilTag preview only')
+    args.map_mode = not args.calibrate and args.family == 'apriltag' and not args.single_tag
     if args.calibrate and args.frames is not None:
         parser.error('--calibrate already collects 30 valid poses; omit --frames')
     if args.frames is not None and args.frames < 1:
         parser.error('--frames must be positive')
     if args.calibrate:
         config = 'aruco_vehicle_calibration.yaml' if args.family == 'aruco' else 'vehicle_calibration.yaml'
+    elif args.map_mode:
+        config = 'parking_map.yaml'
     else:
         config = 'aruco_tags.yaml' if args.family == 'aruco' else 'bench_tags.yaml'
     tags = load_tag_map(PROJECT / 'config' / config)

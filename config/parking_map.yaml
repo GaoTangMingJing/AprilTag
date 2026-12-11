@@ -1,0 +1,15 @@
+# Shared map in metres; origin = initial vehicle reference point.
+# X = initial vehicle forward, Y = left, Z = up. Angles are radians.
+# Centre heights: ID 0 = 0.38 m, ID 1 = 0.40 m.
+# Printed tops: ID 0 up; ID 1 down (in-plane rotation pi).
+# Tag outward normal: ID 1 faces -X, ID 0 faces +Y.
+tags:
+  - id: 0
+    size: 0.096
+    xyz: [0.46, -1.76, 0.38]
+    yaw: 1.5707963267948966
+  - id: 1
+    size: 0.096
+    xyz: [2.04, 0.0, 0.40]
+    yaw: 3.141592653589793
+    in_plane: 3.141592653589793

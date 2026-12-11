@@ -1,88 +1,84 @@
-# AprilTag 项目
+# AprilTag 定位
 
-## 实时定位（不使用 ROS）
+## 运行
 
-Jetson 桌面终端连接 D435i 后运行：
+在 Jetson 图形桌面的终端中运行（不使用 ROS）：
 
 ```bash
 cd ~/AprilTag
 ./scripts/localization/run_localization.sh
 ```
 
-OpenCV 窗口会框出 Tag 并显示车辆在当前标签参考坐标系中的 X、Y、Yaw。按 `q` 或 `Esc` 退出。默认 RGB 为 1280×720、30 FPS。无桌面时可运行 `./scripts/localization/run_localization.sh --headless --frames 150`。
+打开两个窗口：相机画面框出 Tag，保留相机 XYZ、角度和车辆 XY、Yaw；二维地图显示标签、车辆位置点和车头箭头。按任一窗口中的 q 或 Esc 退出。
 
-普通模式支持 tag36h11 ID 0–9，ID 0 黑框实测边长为 9.6 cm，ID 1–9 暂按 10 cm（使用前实测修改）。每次只展示一个标签，输出车辆相对当前标签的位置和航向角；更换标签会切换坐标原点。同时看到多个已配置标签时暂停位姿计算。尺寸在 `config/bench_tags.yaml` 中修改，单位为米。
-
-## 车辆控制工具（ROS 1）
-
-键盘控制 Scout Mini：
+D435i RGB：1280×720、30 FPS。无桌面时仅打印：
 
 ```bash
-cd ~/AprilTag
-./scripts/vehicle/start_keyboard.sh
+./scripts/localization/run_localization.sh --headless --frames 150
 ```
 
-以 0.1 m/s 前进 1 秒：
+## 地图坐标
+
+原点为测量标签时车辆基准点的位置，+X 为当时车头方向，+Y 向左，+Z 向上。车辆仍在原位时，输出应接近 X=0、Y=0、Yaw=0°。停车目标采用该原点，目标位姿为 (0, 0, 0°)。
+
+配置：`config/parking_map.yaml`。AprilTag 家族为 tag36h11。Tag 0 图案顶部朝上，Tag 1 顶部朝下（已配置平面内旋转 180°，不改变正面朝向）。
+
+| ID | 黑框边长 | 中心 X | 中心 Y | 中心高度 Z | 正面朝向 |
+|---|---|---|---|---|---|
+| 0 | 0.096 m | 0.46 m | -1.76 m | 0.38 m | +Y，Yaw=90° |
+| 1 | 0.096 m | 2.04 m | 0 m | 0.40 m | -X，Yaw=180° |
+
+配置中的角度使用弧度。两标签共用一个坐标系，可分别或同时参与定位；其他 ID 只画框，不参与地图定位。三维求解后地图仅显示 XY、Yaw。高度按用户给定近似值，标签须固定不动。
+
+网格间隔 0.5 m；箭头代表车头，不代表车身尺寸。标签丢失时提示定位无效，最后位置显示为灰色。车辆尺寸暂按长 0.64 m、宽 0.57 m；当前无障碍物配置，地图仍以位置点和箭头显示车辆，尚未接入自动泊车控制。
+
+相机外参在 `config/camera_mount.yaml`：位置 (0.08, 0.08, 0.39) m，Yaw/Pitch/Roll=(0°, -7.7°, +1.3°)，沿用此前采用值，尚未完整验证精度。
+
+## 其他模式
 
 ```bash
-cd ~/AprilTag
-./scripts/vehicle/start_scout.sh
-```
+# 独立单标签测试，ID 0–9 各自作为原点；每次只展示一个
+./scripts/localization/run_localization.sh --single-tag
 
-前进测试会驱动车辆。运行前确认前方安全并准备遥控接管。
+# 保留 ArUco 6×6 ID 4 测试，不显示共享地图
+./scripts/localization/run_localization.sh --family aruco
 
-## 文件说明
-
-- `scripts/localization/run_localization.sh`：编译采集器并启动定位。
-- `scripts/localization/d435i_rgb.cpp`：librealsense 相机采集器，由启动脚本调用。
-- `scripts/localization/bench_localize.py`：OpenCV Tag 检测、画框和位姿显示，由启动脚本调用。
-- `scripts/localization/localization.py`：位姿算法库，由定位程序调用。
-- `scripts/vehicle/forward_01.py`：前进测试节点，由 `start_scout.sh` 调用。
-- `docs/tag36h11 IDs 0-9.pdf`：Tag 打印资料。
-
-## 相机安装标定
-
-保持车、相机及 Tag 静止。Tag 中心位于车体坐标 `(1.76, -0.14, 0.15) m`，ID 0 黑框实测边长 9.6 cm，竖直且图案正对车辆、顶部朝上。
-
-```bash
-cd ~/AprilTag
+# 安装外参对照：首帧后等 3 秒，采集 30 个有效位姿
 ./scripts/localization/run_localization.sh --calibrate
 ```
 
-首帧到达后等待 3 秒，采集 30 个有效位姿，输出相机在车体坐标系的位置、Yaw/Pitch/Roll 角度和波动；按 `q` 取消。已知 Tag 位姿在 `config/vehicle_calibration.yaml`。车体系 X 向前、Y 向左、Z 向上。结果尚需核对后才能用作安装外参，不自动保存为正式标定。
+标定模式仍读取 `config/vehicle_calibration.yaml` 中旧测量位置，当前两标签布局不能直接用于该命令；重新使用前必须更新标定配置。标定结果不自动覆盖外参。
 
-## ArUco 图案识别
-
-新图案为 ArUco 6×6 ID 4，黑框实测边长 20 cm。运行：
+## 车辆工具（ROS 1）
 
 ```bash
-./scripts/localization/run_localization.sh --family aruco
+# 键盘控制
+./scripts/vehicle/start_keyboard.sh
+
+# 实际前进：0.1 m/s，持续 1 秒
+./scripts/vehicle/start_scout.sh
 ```
 
-画面会框出标签，输出车辆相对标签参考坐标系的位置和航向角。参数在 `config/aruco_tags.yaml`。默认不加 `--family` 时仍使用 AprilTag。
+### 原地转向 90° 测试
 
-### ArUco ID 4 安装标定
-
-保持车、相机和标签静止。ID 4 黑框边长 20 cm，中心在车体系 `(1.675, 0, 0.15) m`，板面竖直正对车头；配置已计入图案旋转（对应原始 Roll 约 +90° 补偿）。
+在板子终端运行（会实际驱动车辆；先退出键盘控制等速度发布程序）：
 
 ```bash
-./scripts/localization/run_localization.sh --family aruco --calibrate
+./scripts/vehicle/run_turn_90.sh
+# 反方向测试：
+./scripts/vehicle/run_turn_90.sh --right
 ```
 
-收到首帧后等 3 秒，采集 30 个有效位姿，输出相机在车体坐标系的位置、角度和波动。参数在 `config/aruco_vehicle_calibration.yaml`，`in_plane` 为绕标签自身外法线的旋转角（弧度），通过完整坐标变换应用。实测相机位置约 `(0.08, 0.08, 0.39) m`，仅作为结果核对参考。
+默认左转，线速度 0，角速度 +0.3 rad/s，持续约 5.236 秒后发零速度；右转为 -0.3 rad/s。自动启动 ROS 1 Scout 驱动，测试结束清理；已有 Scout 驱动时拒绝重复启动。Ctrl+C 可提前停车。请准备人工接管。
 
-## 采用的相机安装外参
+不使用 Tag、IMU 或测量角度闭环。输出的累计角度来自速度指令积分，是理论值，实际是否达到 90° 由现场观察。打滑、启动与停车延迟均会导致误差。仅预览、不连接 ROS 或车辆：`python3 scripts/vehicle/turn_90.py`。
 
-保存于 `config/camera_mount.yaml`：位置 XYZ 为 `(0.08, 0.08, 0.39) m`，Yaw/Pitch/Roll 为 `(0°, -7.7°, +1.3°)`。位置来自尺量，角度采用用户指定值。车体及相机前左上坐标约定下旋转为 `Rz(Yaw) Ry(Pitch) Rx(Roll)`；负 Pitch 表示朝上仰。
+后续泊车采用无 IMU 的速度指令积分补偿 Tag 短时丢失；当前地图尚未接入该推算，丢失 Tag 时仍显示定位无效。
 
-普通模式已加载该配置，输出车辆相对标签参考坐标系的位置和航向角；`--calibrate` 仍用于测量对照，不会覆盖此配置。
+运行运动工具前确认周围安全，并准备人工接管。定位程序本身不会控制车辆。
 
-## 查看车辆位置
+## 程序关系
 
-当前使用 ArUco ID 4：
+`run_localization.sh` 编译并启动 `d435i_rgb.cpp` 采集图像，交给 `bench_localize.py`；后者调用 `localization.py` 计算位姿，调用 `map_view.py` 绘制地图。以上程序均位于 `scripts/localization/`，只需执行启动脚本。
 
-```bash
-./scripts/localization/run_localization.sh --family aruco
-```
-
-框选标签，先显示原相机 XYZ 和 Yaw/Pitch/Roll，再在下方显示 Vehicle X、Y（米）和 Vehicle Yaw（度）；终端同步输出两组数据。位置对应车体原点。参考原点在标签中心，+X 从标签正面朝外，+Z 竖直向上，+Y 由右手坐标系确定。车辆面向标签时 Yaw 接近 ±180°，不要求为 0°。当前 ID 4 的 90° 图案旋转已计入配置。标签丢失时显示无有效位姿；按 `q` 或 `Esc` 退出。
+地图与外参位于 `config/`；打印资料位于 `docs/`；车辆控制工具独立位于 `scripts/vehicle/`。
