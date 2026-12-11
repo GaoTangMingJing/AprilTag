@@ -33,7 +33,14 @@ class ParkingSession:
         warming=now-self.start<self.config["warmup_s"]
         estimate=self.tracker.update(now,snapshot,visual)
         self.source=self.tracker.source
-        if self.source=="INVALID":
+        if not self.execute and visual is not None:
+            # Preview is a live map view. A stale command-odometry timeout must
+            # not hide a currently valid camera-to-map pose.
+            estimate=visual
+            self.source="TAG"
+            if self.controller.state=="ABORTED":
+                self.controller=ReverseController(self.config)
+        if self.source=="INVALID" and self.execute:
             self.controller.abort(self.tracker.reason)
         if warming:
             # Keep displaying localization, but send zero during startup.
