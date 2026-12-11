@@ -1,6 +1,7 @@
 """D435i RGB localization; optional reverse parking through the ROS 1 Scout driver."""
 
 import argparse
+from collections import deque
 import signal
 from pathlib import Path
 import subprocess
@@ -18,6 +19,37 @@ from map_view import MapView
 sys.path.insert(0, str(PROJECT / 'scripts/parking'))
 from session import ParkingSession
 from parking import load_config
+
+
+
+class VehiclePoseFilter:
+    """Five-frame XY/yaw median followed by exponential smoothing."""
+    def __init__(self):
+        self.samples = deque(maxlen=10)
+        self.smoothed = None
+
+    def reset(self):
+        self.samples.clear()
+        self.smoothed = None
+
+    def update(self, pose):
+        if pose is None:
+            self.reset()
+            return None
+        yaw = float(Rotation.from_matrix(pose.rotation).as_euler('ZYX')[0])
+        self.samples.append((pose.position.copy(), yaw))
+        points = np.asarray([sample[0] for sample in self.samples])
+        angles = np.unwrap([sample[1] for sample in self.samples])
+        target = np.array([np.median(points[:, 0]), np.median(points[:, 1]), np.median(angles)])
+        if self.smoothed is None:
+            self.smoothed = target
+        else:
+            yaw_delta = np.arctan2(np.sin(target[2]-self.smoothed[2]), np.cos(target[2]-self.smoothed[2]))
+            self.smoothed[:2] += 0.35 * (target[:2]-self.smoothed[:2])
+            self.smoothed[2] += 0.35 * yaw_delta
+        result = pose.position.copy()
+        result[:2] = self.smoothed[:2]
+        return type(pose)(Rotation.from_euler('z', self.smoothed[2]).as_matrix(), result)
 
 
 def caption(pose, calibrate=False):
@@ -64,6 +96,8 @@ def run_capture(stream, args, tags):
     map_view = MapView(tags, parking_session.config if parking_session else load_config(PROJECT / 'config/parking.yaml')) if args.map_mode and not args.headless else None
     if args.map_mode:
         print('Shared map: X forward, Y left; origin = surveyed initial vehicle position. Map shows XY/Yaw only.', flush=True)
+    pose_filter = VehiclePoseFilter()
+    previous_visible_ids = None
     frame_bytes = width * height * 3
     start = time.monotonic()
     next_report = start
@@ -82,6 +116,10 @@ def run_capture(stream, args, tags):
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         corners, ids, _ = localizer.detect(gray)
         known_ids = set() if ids is None else set(ids.ravel().tolist()) & set(tags)
+        visible_key = frozenset(known_ids)
+        if visible_key != previous_visible_ids:
+            pose_filter.reset()
+            previous_visible_ids = visible_key
         # Only legacy bench IDs have independent origins; the surveyed map shares a frame.
         multiple_test_tags = not args.calibrate and not args.map_mode and len(known_ids) > 1
         pose = None if multiple_test_tags else localizer.estimate_detections(
@@ -89,6 +127,9 @@ def run_capture(stream, args, tags):
         camera_pose = pose
         if pose is not None and not args.calibrate:
             pose = pose @ camera_from_vehicle
+            pose = pose_filter.update(pose)
+        elif not args.calibrate:
+            pose_filter.reset()
         if parking_session is not None:
             pose = parking_session.update(pose)
         lines = display_lines(camera_pose, pose, args.calibrate)
