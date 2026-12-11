@@ -1,6 +1,5 @@
 """Connect localization to parking; output disabled unless explicitly requested."""
 import math
-from collections import deque
 import time
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -20,59 +19,22 @@ class ParkingSession:
         self.lines=()
         self.source="WAITING_TAG"
         self.last_pose=None
-        self.visual_window=deque(maxlen=5)
-        self.visible_ids=None
         if execute:
             from scout_control import ScoutControl
             self.backend=ScoutControl(self.config)
         self.start=time.monotonic()
         print("Parking: "+("EXECUTE (vehicle can move)" if execute else "PREVIEW (no ROS output or fictitious motion)"),flush=True)
-    def update(self,visual_pose,visible_ids=()):
+    def update(self,visual_pose):
         now=time.monotonic()
-        visible_ids=frozenset(visible_ids)
-        if not self.execute and visible_ids and visible_ids!=self.visible_ids:
-            self.visual_window.clear()
-            self.tracker=PoseTracker(self.config)
-            self.controller=ReverseController(self.config)
-            self.finished_at=None
-            self.start=now
-            self.last_pose=None
-        if visible_ids:
-            self.visible_ids=visible_ids
         if now-self.start>self.config["mission_timeout_s"]:
             self.controller.abort("Session timeout")
         snapshot=self.backend.snapshot() if self.backend else self.stationary.snapshot()
         visual=None if visual_pose is None else State(float(visual_pose.position[0]),float(visual_pose.position[1]),math.atan2(visual_pose.rotation[1,0],visual_pose.rotation[0,0]))
-        # Median of recent accepted visual fixes suppresses isolated PnP flips.
-        # Reject large single-frame jumps; never let them steer the vehicle.
-        if visual is not None:
-            if self.visual_window:
-                anchor=self.visual_window[-1]
-                if (math.hypot(visual.x-anchor.x,visual.y-anchor.y)>0.08
-                        or abs(math.atan2(math.sin(visual.yaw-anchor.yaw),math.cos(visual.yaw-anchor.yaw)))>math.radians(8)):
-                    visual=None
-            if visual is not None:
-                self.visual_window.append(visual)
-                xs=sorted(v.x for v in self.visual_window)
-                ys=sorted(v.y for v in self.visual_window)
-                yaws=[v.yaw for v in self.visual_window]
-                yaw=math.atan2(sum(math.sin(a) for a in yaws),sum(math.cos(a) for a in yaws))
-                visual=State(xs[len(xs)//2],ys[len(ys)//2],yaw)
         warming=now-self.start<self.config["warmup_s"]
         estimate=self.tracker.update(now,snapshot,visual)
         self.source=self.tracker.source
         if self.source=="INVALID":
-            if self.execute:
-                self.controller.abort(self.tracker.reason)
-            else:
-                # Preview can reacquire after a tag switch or a sustained jump.
-                self.visual_window.clear()
-                self.tracker=PoseTracker(self.config)
-                self.controller=ReverseController(self.config)
-                self.finished_at=None
-                self.start=now
-                self.source="WAITING_TAG"
-                estimate=None
+            self.controller.abort(self.tracker.reason)
         if warming:
             # Keep displaying localization, but send zero during startup.
             v,w=0.,0.

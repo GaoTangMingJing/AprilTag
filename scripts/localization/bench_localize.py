@@ -39,8 +39,7 @@ def display_lines(camera_pose, vehicle_pose, calibrate=False):
     if camera_pose is None:
         return ('NO VALID TAG POSE', 'Vehicle pose: INVALID')
     camera_lines = caption(camera_pose, True)
-    vehicle_lines = caption(vehicle_pose) if vehicle_pose is not None else ('Vehicle pose: UNAVAILABLE',)
-    return ('Camera ' + camera_lines[0], 'Camera ' + camera_lines[1]) + vehicle_lines
+    return ('Camera ' + camera_lines[0], 'Camera ' + camera_lines[1]) + caption(vehicle_pose)
 
 
 def run_capture(stream, args, tags):
@@ -72,8 +71,6 @@ def run_capture(stream, args, tags):
     rotations = []
     frames = valid = 0
     collect_after = None
-    previous_camera_pose = None
-    previous_camera_at = 0.0
     while args.frames is None or frames < args.frames:
         raw = stream.read(frame_bytes)
         if len(raw) != frame_bytes:
@@ -87,18 +84,13 @@ def run_capture(stream, args, tags):
         known_ids = set() if ids is None else set(ids.ravel().tolist()) & set(tags)
         # Only legacy bench IDs have independent origins; the surveyed map shares a frame.
         multiple_test_tags = not args.calibrate and not args.map_mode and len(known_ids) > 1
-        now_pose = time.monotonic()
-        if now_pose - previous_camera_at > 1.0:
-            previous_camera_pose = None
         pose = None if multiple_test_tags else localizer.estimate_detections(
-            corners, ids, intrinsics, distortion, previous_camera_pose)
+            corners, ids, intrinsics, distortion)
         camera_pose = pose
-        if camera_pose is not None:
-            previous_camera_pose, previous_camera_at = camera_pose, now_pose
         if pose is not None and not args.calibrate:
             pose = pose @ camera_from_vehicle
         if parking_session is not None:
-            pose = parking_session.update(pose, known_ids)
+            pose = parking_session.update(pose)
         lines = display_lines(camera_pose, pose, args.calibrate)
         if parking_session is not None:
             if camera_pose is None and pose is not None:
@@ -120,7 +112,7 @@ def run_capture(stream, args, tags):
             if args.calibrate:
                 status += (f'CALIBRATION {valid}/30' if collecting else 'WARMUP',)
             if pose is None and ids is not None:
-                status += (f'Detected IDs {ids.ravel().tolist()} | pose rejected by size/geometry/fit gates',)
+                status += (f'Detected IDs {ids.ravel().tolist()}',)
             print(' | '.join(status), flush=True)
             next_report = now + 1
         if not args.headless:
