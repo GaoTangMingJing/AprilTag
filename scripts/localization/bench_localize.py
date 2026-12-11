@@ -1,6 +1,7 @@
-"""Preview AprilTag camera poses from the D435i RGB feed without ROS."""
+"""D435i RGB localization; optional reverse parking through the ROS 1 Scout driver."""
 
 import argparse
+import signal
 from pathlib import Path
 import subprocess
 import sys
@@ -14,6 +15,9 @@ PROJECT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from localization import Localizer, load_tag_map, load_camera_mount
 from map_view import MapView
+sys.path.insert(0, str(PROJECT / 'scripts/parking'))
+from session import ParkingSession
+from parking import load_config
 
 
 def caption(pose, calibrate=False):
@@ -35,7 +39,8 @@ def display_lines(camera_pose, vehicle_pose, calibrate=False):
     if camera_pose is None:
         return ('NO VALID TAG POSE', 'Vehicle pose: INVALID')
     camera_lines = caption(camera_pose, True)
-    return ('Camera ' + camera_lines[0], 'Camera ' + camera_lines[1]) + caption(vehicle_pose)
+    vehicle_lines = caption(vehicle_pose) if vehicle_pose is not None else ('Vehicle pose: UNAVAILABLE',)
+    return ('Camera ' + camera_lines[0], 'Camera ' + camera_lines[1]) + vehicle_lines
 
 
 def run_capture(stream, args, tags):
@@ -55,7 +60,9 @@ def run_capture(stream, args, tags):
     camera_from_vehicle = None if args.calibrate else load_camera_mount(PROJECT / 'config/camera_mount.yaml').inverse()
     if not args.calibrate:
         print('Output: camera pose, followed by vehicle pose in configured reference frame; using config/camera_mount.yaml.', flush=True)
-    map_view = MapView(tags) if args.map_mode and not args.headless else None
+    parking_session = ParkingSession(PROJECT / 'config/parking.yaml', args.run) if args.parking else None
+    args.parking_session = parking_session
+    map_view = MapView(tags, parking_session.config if parking_session else load_config(PROJECT / 'config/parking.yaml')) if args.map_mode and not args.headless else None
     if args.map_mode:
         print('Shared map: X forward, Y left; origin = surveyed initial vehicle position. Map shows XY/Yaw only.', flush=True)
     frame_bytes = width * height * 3
@@ -65,6 +72,8 @@ def run_capture(stream, args, tags):
     rotations = []
     frames = valid = 0
     collect_after = None
+    previous_camera_pose = None
+    previous_camera_at = 0.0
     while args.frames is None or frames < args.frames:
         raw = stream.read(frame_bytes)
         if len(raw) != frame_bytes:
@@ -78,11 +87,23 @@ def run_capture(stream, args, tags):
         known_ids = set() if ids is None else set(ids.ravel().tolist()) & set(tags)
         # Only legacy bench IDs have independent origins; the surveyed map shares a frame.
         multiple_test_tags = not args.calibrate and not args.map_mode and len(known_ids) > 1
-        pose = None if multiple_test_tags else localizer.estimate_detections(corners, ids, intrinsics, distortion)
+        now_pose = time.monotonic()
+        if now_pose - previous_camera_at > 1.0:
+            previous_camera_pose = None
+        pose = None if multiple_test_tags else localizer.estimate_detections(
+            corners, ids, intrinsics, distortion, previous_camera_pose)
         camera_pose = pose
+        if camera_pose is not None:
+            previous_camera_pose, previous_camera_at = camera_pose, now_pose
         if pose is not None and not args.calibrate:
             pose = pose @ camera_from_vehicle
+        if parking_session is not None:
+            pose = parking_session.update(pose, known_ids)
         lines = display_lines(camera_pose, pose, args.calibrate)
+        if parking_session is not None:
+            if camera_pose is None and pose is not None:
+                lines = ('Camera pose: NO TAG',) + caption(pose)
+            lines += parking_session.lines
         frames += 1
         collecting = not args.calibrate or time.monotonic() >= collect_after
         if pose is not None and collecting:
@@ -99,7 +120,7 @@ def run_capture(stream, args, tags):
             if args.calibrate:
                 status += (f'CALIBRATION {valid}/30' if collecting else 'WARMUP',)
             if pose is None and ids is not None:
-                status += (f'Detected IDs {ids.ravel().tolist()}',)
+                status += (f'Detected IDs {ids.ravel().tolist()} | pose rejected by size/geometry/fit gates',)
             print(' | '.join(status), flush=True)
             next_report = now + 1
         if not args.headless:
@@ -118,9 +139,11 @@ def run_capture(stream, args, tags):
                 cv2.putText(preview, 'Show only one test tag at a time', (12, 145), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
             cv2.imshow('D435i AprilTag', preview)
             if map_view is not None:
-                cv2.imshow('Parking map', map_view.draw(pose, known_ids))
+                cv2.imshow('Parking map', map_view.draw(pose, known_ids, parking_session.lines if parking_session else (), parking_session.source if parking_session else None))
             if cv2.waitKey(1) & 0xFF in (27, ord('q')):
                 break
+        if parking_session is not None and parking_session.finished:
+            break
         if args.calibrate:
             if valid >= 30:
                 break
@@ -154,7 +177,17 @@ def main():
     parser.add_argument('--calibrate', action='store_true', help='Use surveyed vehicle-frame tag pose; wait 3 s and collect 30 valid poses.')
     parser.add_argument('--family', choices=['apriltag', 'aruco'], default='apriltag', help='AprilTag 36h11 or ArUco 6x6-50.')
     parser.add_argument('--single-tag', action='store_true', help='Legacy independent AprilTag ID 0-9 test, without shared map.')
+    parser.add_argument('--parking', action='store_true', help='Reverse-parking preview with shared map.')
+    parser.add_argument('--run', action='store_true', help='Actually send ROS velocity commands; requires --parking.')
     args = parser.parse_args()
+    if args.run and not args.parking:
+        parser.error('--run requires --parking')
+    if args.parking and (args.calibrate or args.single_tag or args.family != 'apriltag'):
+        parser.error('--parking requires the shared AprilTag map')
+    def terminate(_number, _frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, terminate)
+    args.parking_session = None
     if args.single_tag and (args.calibrate or args.family != 'apriltag'):
         parser.error('--single-tag is for AprilTag preview only')
     args.map_mode = not args.calibrate and args.family == 'apriltag' and not args.single_tag
@@ -176,7 +209,14 @@ def main():
         except KeyboardInterrupt:
             return
         finally:
+            if args.parking_session is not None:
+                args.parking_session.close()
             process.terminate()
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
             if not args.headless:
                 cv2.destroyAllWindows()
 

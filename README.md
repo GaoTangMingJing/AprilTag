@@ -1,55 +1,70 @@
-# AprilTag 定位
+# AprilTag 定位与倒车入库
 
 ## 运行
 
-在 Jetson 图形桌面的终端中运行（不使用 ROS）：
+在 Jetson 图形桌面的终端中运行：
 
 ```bash
 cd ~/AprilTag
+
+# 只看相机和地图
 ./scripts/localization/run_localization.sh
+
+# 泊车预览：显示控制指令，不连接 ROS，不驱动车辆
+./scripts/parking/run_parking.sh
+
+# 实际倒车入库：会驱动车辆
+./scripts/parking/run_parking.sh --run
 ```
 
-打开两个窗口：相机画面框出 Tag，保留相机 XYZ、角度和车辆 XY、Yaw；二维地图显示标签、车辆位置点和车头箭头。按任一窗口中的 q 或 Esc 退出。
+先退出其他车辆控制程序。首次将车放在目标前方（地图 +X 一侧），建议距目标 0.5–1 m、车头大致朝 +X；默认最大起始距离 3 m。墙体禁行区为 X [-0.5, 0] m、Y [-1.5, -0.5] m，路线必须避开，车辆坐标原点为车身几何中心。实际运行前准备人工接管；Ctrl+C、窗口中的 q 或 Esc 可停止。
 
-D435i RGB：1280×720、30 FPS。无桌面时仅打印：
+两个窗口分别显示 D435i 画面和二维地图，保留相机 XYZ/角度及车辆 XY/Yaw。RGB 为 1280×720、30 FPS。SSH 无图形桌面时可加 `--headless`；不要同时启动多个相机程序。
 
-```bash
-./scripts/localization/run_localization.sh --headless --frames 150
-```
+## 倒车逻辑
 
-## 地图坐标
+首次 RGB 图像到达附近开始等待 3 秒，再等待 5 帧连续一致的视觉位姿。先沿 Y 倒车到目标 Y，再原地转向约 90°，沿 X 倒车到目标 X，最后原地修正到 Yaw=0°；接近每段目标时减速。转向后沿 X 倒车时持续修正 Y 和航向，不再以中途 Y 偏差中止；若越过目标 X 仍未进入 0.05 m 的目标范围，停车并提示未入位。墙体仅用于显示，不参与泊车中止。
 
-原点为测量标签时车辆基准点的位置，+X 为当时车头方向，+Y 向左，+Z 向上。车辆仍在原位时，输出应接近 X=0、Y=0、Yaw=0°。停车目标采用该原点，目标位姿为 (0, 0, 0°)。
+泊车使用最近 5 帧视觉位姿的中值；单帧相对上一接收位姿跳动超过 0.08 m 或 8° 时拒绝该帧。相机原始测量仍显示，便于排查。看到 Tag 时用视觉校正位置；短时丢失时，对实际发布的线速度、角速度做圆弧积分，不使用 IMU 或轮速。推算会累积误差。重新识别后检查位姿差异，超过 0.25 m 或 20° 的跳变拒绝校正，仍计入无有效视觉定位时长。
 
-配置：`config/parking_map.yaml`。AprilTag 家族为 tag36h11。Tag 0 图案顶部朝上，Tag 1 顶部朝下（已配置平面内旋转 180°，不改变正面朝向）。
+- `TAG`：视觉定位，地图车身绿色。
+- `DEAD_RECKONING` / `TAG_REJECTED`：指令里程推算，车身橙色。
+- `DONE`：视觉位姿满足目标容差并保持 0.5 秒。
+- `PREDICTED_STOP`：仅推算满足容差，已停车，尚未视觉确认；检查后重新运行。
+- `ABORTED`：推算超限、运行超时或位姿异常，停车后需重新运行。
 
-| ID | 黑框边长 | 中心 X | 中心 Y | 中心高度 Z | 正面朝向 |
+实际执行结束后保留状态约 2 秒，再退出并清理本次启动的驱动。首次运动指令后，控制更新超过 0.35 秒未到达则发送零速度；启动等待期间保持零速度。车辆状态失联或程序退出时也发送零速度。推算模式仍依赖相机进程正常供帧；相机卡住时停车。预览不发布指令，因此不会积分“建议指令”，也无法推算手推或其他控制器造成的运动。
+
+### 泊车参数
+
+统一在 `config/parking.yaml` 修改：
+
+| 参数 | 当前值 |
+|---|---|
+| 目标 X、Y、Yaw | 0 m、0 m、0° |
+| 车长、车宽 | 0.64 m、0.57 m |
+| 到位容差 | 距离 < 0.05 m，航向误差 < 5° |
+| 最大倒车速度 | 0.10 m/s |
+| 最大角速度 | 0.30 rad/s |
+| 连续推算上限 | 8 s、2.0 m、累计转动 180°，任一超限停车 |
+| 单次运行超时 | 120 s |
+
+`--run` 复用已有 ROS 1 Scout 驱动，会加载 `~/catkin_ws/devel/setup.bash`；定位采集仍使用 librealsense，不使用 ROS 相机驱动。不带 `--run` 不启动 ROS。已有 Scout 驱动或其他速度发布程序时，应先退出，避免重复控制。
+
+## 地图和相机
+
+地图原点为测量标签时车辆几何中心的位置，+X 为当时车头方向，+Y 向左，+Z 向上；停车目标为该原点、车头朝 +X。两个 Tag 固定不动，共用地图坐标系。家族 tag36h11，黑框边长均为 0.096 m。
+
+| ID | 中心 X | 中心 Y | 中心高度 | 标签正面朝向 | 图案顶部 |
 |---|---|---|---|---|---|
-| 0 | 0.096 m | 0.46 m | -1.76 m | 0.38 m | +Y，Yaw=90° |
-| 1 | 0.096 m | 2.04 m | 0 m | 0.40 m | -X，Yaw=180° |
+| 0 | 0.46 m | -1.76 m | 0.38 m | +Y（Yaw 90°） | 向上 |
+| 1 | 2.04 m | 0 m | 0.40 m | -X（Yaw 180°） | 向下 |
 
-配置中的角度使用弧度。两标签共用一个坐标系，可分别或同时参与定位；其他 ID 只画框，不参与地图定位。三维求解后地图仅显示 XY、Yaw。高度按用户给定近似值，标签须固定不动。
+参数在 `config/parking_map.yaml`，角度单位为弧度。单个或两个 Tag 均可用于定位，其他 ID 只画框。先计算三维位姿，地图显示 XY/Yaw。地图车身轮廓使用实际长宽，紫色轮廓为目标，线条为车辆轨迹；灰色轮廓仅表示最后已知位置。
 
-网格间隔 0.5 m；箭头代表车头，不代表车身尺寸。标签丢失时提示定位无效，最后位置显示为灰色。车辆尺寸暂按长 0.64 m、宽 0.57 m；当前无障碍物配置，地图仍以位置点和箭头显示车辆，尚未接入自动泊车控制。
+相机外参 `config/camera_mount.yaml`：位置 (0.08, 0.08, 0.39) m，Yaw/Pitch/Roll=(0°, -7.7°, +1.3°)，沿用此前采用值。
 
-相机外参在 `config/camera_mount.yaml`：位置 (0.08, 0.08, 0.39) m，Yaw/Pitch/Roll=(0°, -7.7°, +1.3°)，沿用此前采用值，尚未完整验证精度。
-
-## 其他模式
-
-```bash
-# 独立单标签测试，ID 0–9 各自作为原点；每次只展示一个
-./scripts/localization/run_localization.sh --single-tag
-
-# 保留 ArUco 6×6 ID 4 测试，不显示共享地图
-./scripts/localization/run_localization.sh --family aruco
-
-# 安装外参对照：首帧后等 3 秒，采集 30 个有效位姿
-./scripts/localization/run_localization.sh --calibrate
-```
-
-标定模式仍读取 `config/vehicle_calibration.yaml` 中旧测量位置，当前两标签布局不能直接用于该命令；重新使用前必须更新标定配置。标定结果不自动覆盖外参。
-
-## 车辆工具（ROS 1）
+## 其他工具
 
 ```bash
 # 键盘控制
@@ -57,28 +72,26 @@ D435i RGB：1280×720、30 FPS。无桌面时仅打印：
 
 # 实际前进：0.1 m/s，持续 1 秒
 ./scripts/vehicle/start_scout.sh
-```
 
-### 原地转向 90° 测试
-
-在板子终端运行（会实际驱动车辆；先退出键盘控制等速度发布程序）：
-
-```bash
+# 实际原地左转：理论 90°，0.3 rad/s，约 5.236 秒
 ./scripts/vehicle/run_turn_90.sh
-# 反方向测试：
+# 反向
 ./scripts/vehicle/run_turn_90.sh --right
+
+# 单标签独立测试：ID 0–9，每次只展示一个
+./scripts/localization/run_localization.sh --single-tag
+
+# 保留 ArUco ID 4 测试
+./scripts/localization/run_localization.sh --family aruco
 ```
 
-默认左转，线速度 0，角速度 +0.3 rad/s，持续约 5.236 秒后发零速度；右转为 -0.3 rad/s。自动启动 ROS 1 Scout 驱动，测试结束清理；已有 Scout 驱动时拒绝重复启动。Ctrl+C 可提前停车。请准备人工接管。
-
-不使用 Tag、IMU 或测量角度闭环。输出的累计角度来自速度指令积分，是理论值，实际是否达到 90° 由现场观察。打滑、启动与停车延迟均会导致误差。仅预览、不连接 ROS 或车辆：`python3 scripts/vehicle/turn_90.py`。
-
-后续泊车采用无 IMU 的速度指令积分补偿 Tag 短时丢失；当前地图尚未接入该推算，丢失 Tag 时仍显示定位无效。
-
-运行运动工具前确认周围安全，并准备人工接管。定位程序本身不会控制车辆。
+转向角来自指令积分，不是实际测量。安装外参对照使用 `--calibrate`；其 `config/vehicle_calibration.yaml` 仍为旧布局，更新后才能使用，不会自动覆盖正式外参。
 
 ## 程序关系
 
-`run_localization.sh` 编译并启动 `d435i_rgb.cpp` 采集图像，交给 `bench_localize.py`；后者调用 `localization.py` 计算位姿，调用 `map_view.py` 绘制地图。以上程序均位于 `scripts/localization/`，只需执行启动脚本。
+- `scripts/localization/run_localization.sh`：编译 `d435i_rgb.cpp`，启动 `bench_localize.py`；后者调用 `localization.py` 定位、`map_view.py` 绘图。
+- `scripts/parking/run_parking.sh`：泊车入口，复用定位程序。`parking.py` 计算位姿推算和控制指令，`session.py` 连接视觉与控制，`scout_control.py` 仅在实际执行时通过 ROS 输出并监控停车。
+- `scripts/vehicle/`：独立车辆工具及公共 Scout 启动脚本。
+- `config/`：地图、相机、泊车参数；`docs/`：标签打印资料。
 
-地图与外参位于 `config/`；打印资料位于 `docs/`；车辆控制工具独立位于 `scripts/vehicle/`。
+地图将墙显示为红色矩形；墙体不参与自动停车判断，运行前由现场人员确认路线。

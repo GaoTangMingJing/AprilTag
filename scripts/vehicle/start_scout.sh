@@ -9,8 +9,13 @@ if [[ "${1:-}" == "--turn-90" ]]; then
     motion_timeout=20s
     shift
     motion_args+=("$@")
+elif [[ "${1:-}" == "--parking" ]]; then
+    motion_name=../localization/run_localization.sh
+    motion_timeout=150s
+    shift
+    motion_args=(--parking --run "$@")
 elif (( $# > 0 )); then
-    echo "Usage: $0 [--turn-90 [--right]]" >&2
+    echo "Usage: $0 [--turn-90 [--right] | --parking [options]]" >&2
     exit 2
 fi
 

@@ -144,7 +144,19 @@ class Localizer:
                         refined.append((np.linalg.norm(corner_errors), pose))
         if not refined:
             return None
-        return min(refined, key=lambda result: result[0])[1].inverse()
+
+        best = min(refined, key=lambda item: item[0])
+        if len(observations) == 1 and initial_pose is not None:
+            def continuity(item):
+                camera = item[1].inverse()
+                translation = np.linalg.norm(camera.position - initial_pose.position)
+                angular = Rotation.from_matrix(
+                    initial_pose.rotation.T @ camera.rotation).magnitude()
+                return translation + 0.5 * angular
+
+            close = [item for item in refined if item[0] <= best[0] + 0.5]
+            best = min(close, key=continuity)
+        return best[1].inverse()
 
     @staticmethod
     def visible(camera_from_map, observations, map_points):
